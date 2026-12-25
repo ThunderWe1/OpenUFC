@@ -149,6 +149,7 @@ fieldset{border:0;padding:0;margin:0;min-width:0}
 dialog{background:var(--layer);color:var(--ink);width:min(480px,94vw);max-height:92dvh;padding:1.65rem;box-shadow:0 22px 68px #0004}
 dialog::backdrop{background:light-dark(#13223138,#01050a91);backdrop-filter:blur(4px);animation:fade .2s}
 dialog .actions{margin-top:.5rem}
+.version-row{border-top:var(--line);padding-top:.75rem}
 #toast{position:fixed;bottom:4rem;left:50%;transform:translateX(-50%);z-index:8;background:var(--well);max-width:88vw;border:1px solid var(--edge);border-radius:10px;padding:.8em 1em;box-shadow:0 3px 18px var(--shade);overflow-wrap:anywhere}
 
 .work{height:100%;display:grid;grid-template-columns:clamp(244px,23.5vw,390px) minmax(0,1fr)}

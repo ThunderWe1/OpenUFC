@@ -27,7 +27,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const cardFor = id => state.cards.find(d => d.id===id);
 const busy = new Set();
 const drafts = new Map(), prefs = new Map();
-let state, runs={}, page='home', selected, panel, stream, scanPending, toastTimer, dialogCancel, focusDevice;
+let state, runs={}, version='', page='home', selected, panel, stream, scanPending, toastTimer, dialogCancel, focusDevice;
 let entries=[], query={};
 const status = (text,cls='') => `<span class="badge ${cls}">${esc(text)}</span>`;
 function icons(root=document) {
@@ -242,7 +242,8 @@ function openSettings() {
   dialog('Settings',`${select('Appearance','theme',[['auto','Follow Windows'],['light','Light'],['dark','Dark']],old)}
     ${state.demo?'':`<div class="stack"><span class="dim">Save new recordings to</span><p class="mono details" id="directory">${esc(path)}</p>
     <div>${button('choose','Change folder')}</div></div>`}
-    ${button('defaults','Reset appearance','ghost')}`,
+    ${button('defaults','Reset appearance','ghost')}
+    <div class="line apart details version-row"><span>Version</span><span class="mono" id="app-version">${esc(version)}</span></div>`,
     'Save',async f=>{
       state=await call('preferences',{directory:path,theme:f.elements.theme.value});
       await call('theme',state.theme);
@@ -497,7 +498,7 @@ window.desktop.onClose(ids=>{
     state.demo?'Stop all and clear demo':'Stop all, save and exit',()=>call('confirm'),null,true);
 });
 async function init(){
-  state=await call('state');runs=state.runs;
+  [state,version]=await Promise.all([call('state'),call('version')]);runs=state.runs;
   if(state.demo) {
     document.title='OpenUFC Demo';
     $('.brand').insertAdjacentHTML('beforeend','<small class="demo">Demo</small>');

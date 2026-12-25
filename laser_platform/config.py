@@ -96,7 +96,7 @@ def capabilities(device):
 
 
 def load(path):
-    fresh = {"theme": "auto", "directory": str(path.parent / "Photon recordings"), "devices": []}
+    fresh = {"theme": "auto", "directory": str(path.parent / "runs"), "devices": []}
     if not path.exists():
         return fresh, ""
     try:

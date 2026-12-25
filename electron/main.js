@@ -6,7 +6,9 @@ const fs = require('node:fs');
 const token = require('node:crypto').randomBytes(32).toString('hex');
 const headers = { 'X-OpenUFC': token };
 const smoke = process.argv.includes('--smoke');
-const demo = app.isPackaged ? require('../package.json').demo === true : process.argv.includes('--demo');
+const pkg = require('../package.json');
+const demo = app.isPackaged ? pkg.demo === true : process.argv.includes('--demo');
+const appVersion = pkg.version;
 const mode = demo ? 'demo' : smoke ? 'smoke' : 'desktop';
 let chosenDirectory, testLibrary;
 let mainWindow, startupWindow, child, url, closing, done, failed;
@@ -119,6 +121,7 @@ ipcMain.handle('command', async (event, name, args) => {
       if (!smoke) { mainWindow.show(); startupWindow?.destroy(); }
       return url + '/live';
     case 'theme': return setColorMode(args);
+    case 'version': return appVersion;
     case 'fullscreen': return toggleFullscreen();
     case 'minimize': return mainWindow.minimize();
     case 'maximize': return mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize();

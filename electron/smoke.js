@@ -323,6 +323,7 @@ module.exports = async function check(win,demo) {
   await click('#dialog [type=submit]');
   await wait('!modal.open && all(".record").length===3');
   await click('[data-act=preferences]');
+  assert.equal(await js("document.querySelector('#app-version').textContent"),require('../package.json').version);
   assert.equal(await js('!!document.querySelector("#dialog [data-act=choose]")'),!demo);
   assert.equal(await js("all('#dialog [data-act=cancel]').length"),1);
   await click('[data-act=defaults]');

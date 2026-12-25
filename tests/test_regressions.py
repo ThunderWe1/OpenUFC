@@ -346,7 +346,7 @@ def test_demo_cleans_active_recordings_on_parent_exit(tmp_path):
 
         state = call("state")
         folder = Path(state["directory"])
-        assert state["demo"] and folder.parent.parent == tmp_path.resolve()
+        assert state["demo"] and folder.name == "runs" and folder.parent.parent == tmp_path.resolve()
         assert {c["type"] for c in state["cards"] if c["online"]} == set(config.DEFAULTS)
         assert "error" in call("preferences", theme="dark", directory=str(tmp_path / "outside"))
         for card in state["cards"]:
