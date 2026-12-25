@@ -23,13 +23,6 @@ STOP_DRAIN_TIMEOUT_S = 30.0
 STOP_DRAIN_BATCH_SIZE = 10_000
 
 
-def list_visa_resources() -> tuple[str, ...]:
-    """Return USB and LAN VISA resources visible to PyVISA."""
-
-    return tuple(resource for resource in pyvisa.ResourceManager().list_resources()
-                 if resource.startswith(("USB", "TCPIP")))
-
-
 @dataclass(frozen=True)
 class CounterConfig:
     resource: str
@@ -62,26 +55,28 @@ class Keysight53230A:
         self._config: CounterConfig | None = None
         self.stop_drain_discarded_samples = 0
 
-    def connect(self) -> str:
-        if self._config is None:
-            raise RuntimeError("configure must be called before connect")
+    def connect(self, config: CounterConfig) -> str:
+        self._config = config
 
-        self._inst = pyvisa.ResourceManager().open_resource(self._config.resource)
+        self._inst = pyvisa.ResourceManager().open_resource(
+            config.resource, access_mode=pyvisa.constants.AccessModes.exclusive_lock,
+            open_timeout=config.timeout_ms)
         try:
             self._inst.timeout = self._config.timeout_ms
             configure_visa_termination(self._inst)
+            from laser_platform.identity import identity_fields
+
+            identity = str(self._inst.query("*IDN?")).strip()
+            if identity_fields(identity)["type"] != "ufc":
+                raise RuntimeError(f"Expected a Keysight 53220A or 53230A, received {identity!r}")
+            return identity
         except Exception:
             self.close()
             raise
-        try:
-            return str(self._inst.query("*IDN?")).strip()
-        except Exception:
-            return self._config.resource
 
     def configure(self, config: CounterConfig) -> None:
-        self._config = config
         if self._inst is None:
-            return
+            raise RuntimeError("Instrument is not connected")
 
         ch = int(config.channel)
         expected = float(config.expected_frequency_hz)
@@ -209,5 +204,3 @@ class Keysight53230A:
                 self._inst.close()
         finally:
             self._inst = None
-
-

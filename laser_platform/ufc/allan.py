@@ -20,30 +20,33 @@ class AllanResult:
     pairs: np.ndarray
 
 
-def log_spaced_m_values(sample_count: int, points_per_decade: int = 8) -> np.ndarray:
-    """Return useful averaging factors for non-overlapping ADEV."""
+def default_m_values(sample_count: int) -> np.ndarray:
+    """Return power-of-two (2^n) averaging factors for non-overlapping ADEV."""
 
     if sample_count < 4:
         return np.array([], dtype=np.int64)
 
-    max_m = sample_count // 2
+    max_m = int(sample_count) // 2
     if max_m < 1:
         return np.array([], dtype=np.int64)
 
-    decades = np.log10(max_m)
-    point_count = max(1, int(np.ceil(decades * points_per_decade)) + 1)
-    m_values = np.unique(np.logspace(0, decades, point_count).astype(np.int64))
-    return m_values[m_values >= 1]
+    max_exp = max_m.bit_length() - 1
+    return np.int64(1) << np.arange(max_exp + 1, dtype=np.int64)
 
 
-def default_m_values(sample_count: int, sample_rate_hz: float, points_per_decade: int = 8) -> np.ndarray:
-    """Return log-spaced averaging factors plus an exact 1 s point when possible."""
+def one_second_m_value(sample_count: int, sample_rate_hz: float) -> int | None:
+    """Return the averaging factor m corresponding to tau = 1 s when exact and valid."""
 
-    m_values = log_spaced_m_values(sample_count, points_per_decade=points_per_decade)
+    if sample_count < 4 or sample_rate_hz <= 0:
+        return None
     one_second_m = int(round(float(sample_rate_hz)))
-    if one_second_m >= 1 and int(sample_count) // one_second_m >= 2:
-        m_values = np.append(m_values, one_second_m)
-    return np.unique(m_values[m_values >= 1])
+    if (
+        one_second_m >= 1
+        and int(sample_count) // one_second_m >= 2
+        and abs(float(one_second_m) / float(sample_rate_hz) - 1.0) < 1e-9
+    ):
+        return one_second_m
+    return None
 
 
 def non_overlapping_adev(
@@ -58,8 +61,6 @@ def non_overlapping_adev(
         raise ValueError("sample_rate_hz must be positive")
 
     y = np.asarray(fractional_values, dtype=np.float64)
-    if segment_starts is None:
-        y = y[np.isfinite(y)]
     return _array_adev(y, sample_rate_hz, m_values, segment_starts=segment_starts)
 
 
@@ -72,7 +73,7 @@ def _array_adev(data, sample_rate_hz, m_values, *, segment_starts=None,
         return AllanResult(empty_float, empty_float, empty_int, empty_int)
 
     if m_values is None:
-        m_arr = default_m_values(y.size, sample_rate_hz)
+        m_arr = default_m_values(y.size)
     else:
         m_arr = np.asarray(m_values, dtype=np.int64)
         m_arr = np.unique(m_arr[m_arr >= 1])
@@ -121,27 +122,6 @@ def _array_adev(data, sample_rate_hz, m_values, *, segment_starts=None,
         m=np.asarray(used_m, dtype=np.int64),
         pairs=np.asarray(pairs, dtype=np.int64),
     )
-
-
-def frequency_adev(
-    frequency_hz: np.ndarray | list[float],
-    sample_rate_hz: float,
-    optical_frequency_hz: float = DEFAULT_OPTICAL_FREQUENCY_HZ,
-    m_values: np.ndarray | list[int] | None = None,
-    divide_by_optical_frequency: bool = True,
-    divide_by_sqrt2: bool = True,
-    segment_starts: list[int] | tuple[int, ...] | None = None,
-) -> AllanResult:
-    """Convert frequency readings and compute the requested fractional ADEV."""
-
-    y = np.asarray(frequency_hz, dtype=np.float64)
-    scale = 1.0
-    if divide_by_optical_frequency:
-        scale /= float(optical_frequency_hz)
-    if divide_by_sqrt2:
-        scale /= sqrt(2.0)
-    y = y * scale
-    return non_overlapping_adev(y, sample_rate_hz, m_values, segment_starts=segment_starts)
 
 
 def frequency_file_adev(

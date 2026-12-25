@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from typing import Any, ClassVar
+import math
+from dataclasses import dataclass
+from typing import ClassVar
 
 DISPLAY_UNITS = ("W", "mW", "dBm")
 OPM_OPERATION_TIMEOUT_MS = 5000
@@ -21,24 +22,12 @@ POWER_RANGE_OPTIONS: tuple[tuple[str, float], ...] = (
 
 
 @dataclass(slots=True, frozen=True)
-class PowerMeterIdentity:
-    manufacturer: str
-    model: str
-    serial: str
-    firmware: str
-    raw: str
-
-
-@dataclass(slots=True, frozen=True)
 class PowerMeterResource:
     resource: str
     model: str = ""
     serial: str = ""
     manufacturer: str = ""
     available: bool = True
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
 
 
 @dataclass(slots=True, frozen=True)
@@ -69,21 +58,6 @@ class PowerMeterConfig:
     channel: int = 1
     operation_timeout_ms: ClassVar[int] = OPM_OPERATION_TIMEOUT_MS
 
-    @classmethod
-    def from_payload(cls, payload: dict[str, Any]) -> PowerMeterConfig:
-        display_unit = str(payload.get("display_unit", "mW") or "mW")
-        display_unit = {"w": "W", "mw": "mW", "dbm": "dBm"}.get(display_unit.lower(), display_unit)
-        config = cls(
-            resource=str(payload.get("resource", "") or "").strip(),
-            wavelength_nm=float(payload.get("wavelength_nm", 852.0)),
-            display_unit=display_unit,
-            autorange=bool(payload.get("autorange", True)),
-            manual_range_w=float(payload.get("manual_range_w", 0.01)),
-            channel=int(payload.get("channel", 1)),
-        )
-        config.validate()
-        return config
-
     def validate(self) -> None:
         if not self.resource:
             raise ValueError("Choose or enter a Thorlabs optical power meter resource.")
@@ -91,29 +65,7 @@ class PowerMeterConfig:
             raise ValueError("Display unit must be W, mW, or dBm.")
         if self.channel != 1:
             raise ValueError("Optical Power Meter currently supports channel 1 only.")
-        if self.wavelength_nm <= 0:
+        if not math.isfinite(self.wavelength_nm) or self.wavelength_nm <= 0:
             raise ValueError("Wavelength must be greater than zero.")
-        if self.manual_range_w <= 0:
+        if not math.isfinite(self.manual_range_w) or self.manual_range_w <= 0:
             raise ValueError("Manual power range must be greater than zero.")
-
-    def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass(slots=True, frozen=True)
-class PowerSample:
-    elapsed_s: float
-    power_w: float
-
-
-__all__ = [
-    "DISPLAY_UNITS",
-    "OPM_OPERATION_TIMEOUT_MS",
-    "OPM_SAFE_SAMPLE_RATE_HZ",
-    "POWER_RANGE_OPTIONS",
-    "PowerMeterConfig",
-    "PowerMeterIdentity",
-    "PowerMeterResource",
-    "PowerMeterSensor",
-    "PowerSample",
-]

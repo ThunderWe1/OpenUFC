@@ -1,208 +1,40 @@
 # OpenUFC 技术说明
 
-本文件是 OpenUFC 的实现与仪器记录（英文原文），涵盖频率计的停止/排空时序、`.lmp` 记录格式与分段边界、采样率预设与实测吞吐，以及 DMM / OPM / WLM 的命令细节和验证结果。README 只保留面向用户的概览。
+## 采集与显示
 
-## Universal Frequency Counter Notes
+桌面端通过本机回环地址和每次启动生成的凭据控制测量进程。正式版在启动采集和重连时核对机身与探头。每台仪器独立写入，停止后排空读数并核对文件长度和样本数。演示版和离线自检在独立临时目录工作，虚拟驱动接管设备枚举、身份核验与采集，父进程退出后测量进程负责收尾。
 
-The lower analysis plot has **ADEV** and **FN** tabs, with each tab's settings
-below its plot. ADEV normalization and wavelength settings apply to the next
-acquisition. FN uses a one-sided Welch power spectral density in Hz²/Hz from
-the latest 65,536 recorded frequency samples at most, using the recording's
-sample rate. Segment length, window (Hann, Hamming, or rectangular), and overlap
-(0%, 50%, or 75%) can be changed during or after acquisition. Each segment's
-mean is removed, DC is omitted, and windows never span acquisition gaps.
-The plot waits for a complete segment rather than padding insufficient data.
-Independent X and Y switches select logarithmic or linear axes; zero noise
-values are visible on linear Y. Analysis choices are saved per instrument.
+首页最多显示 300 个趋势点或断点，实时波形的近期模式按目标速率显示约 60 秒。历史查询采用半开区间 `[start, end)`，概览保留每桶极值，放大后按原始采样点返回。分析始终使用记录中的数据。
 
-Universal Frequency Counter supports the 53220A and 53230A; the 53220A has been tested with the current app. It configures continuous frequency mode and normally drains reading memory once per second with `R? <sample_rate_hz>` instead of repeated `READ?` polling. Channels 1 and 2 use a fixed 10 MHz expected frequency; channel 3 uses 100 MHz. Frequency readings are converted to fractional values as:
+## 原生记录
 
-```text
-y = frequency_hz / optical_frequency_hz / sqrt(2)
-```
+每个 `.lmp` 由 4 字节 `LMP2`、64 KiB 零填充 UTF-8 JSON 头和顺序写入的有效载荷组成。头中包含记录与仪器标识、别名、核验状态、设置、单位、分段和结束状态。频率计每点一个小端 float64，其他仪器每点两个小端 float64。标量记录保存时间和原始测量值。时间基准见下表。
 
-Each acquisition streams into one `.lmp` file in the shared Library folder. The Library view previews waveform/ADEV data and exports plotted series to CSV on demand.
-Refresh also finds recordings copied into that folder manually, including `.LMP`
-files. The folder icon beside Refresh opens the configured folder in Explorer.
-Files that cannot be read produce a visible warning instead of disappearing silently.
-
-Stopping a counter recording finishes any in-flight VISA read, snapshots the
-buffered reading count with `DATA:POIN?`, then sends `ABOR` and waits for `*OPC?`
-on the acquisition thread. Binary `R?` transfers empty the buffer, but only the
-pre-abort count is saved, including its final partial batch, before closing the
-file and calculating final ADEV. This prevents an abnormal final reading that
-the connected 53230A sometimes appends during abort. Readings appended after the
-snapshot fall outside the recording's stop cutoff and are discarded; a delay
-after `*OPC?` did not reliably prevent the bad final reading. It does not
-issue `INIT`, `READ?`, or reconfigure the counter while draining. The normal
-read timeout is 10 seconds; the drain has a 30-second budget with individual
-VISA timeouts constrained by the remaining budget. Backend shutdown allows
-recordings to finish draining before exiting.
-
-If a transfer, stop confirmation, or drain fails, the file retains all readings
-successfully saved and the final status reports that stop/buffer recovery could
-not be fully confirmed. Recording metadata contains `stop_drain.complete`,
-`stop_drain.saved_samples` (readings saved during the drain),
-`stop_drain.discarded_after_stop` (readings beyond the pre-abort cutoff), and
-`stop_drain.error`. A failed final in-flight binary read is treated as incomplete
-recovery because `R?` is destructive and the reply stream may be out of sync.
-
-The stop/drain sequence follows the Keysight 53220A/53230A Programmer's Reference:
-[ABORt (p. 18)](https://www.easymanua.ls/keysight/53230a/manual/249540?p=18),
-[R? (p. 26)](https://www.easymanua.ls/keysight/53230a/manual/249540?p=26), and
-[DATA:POINts? (p. 161)](https://www.easymanua.ls/keysight/53230a/manual/249540?p=161).
-These are copies of the manufacturer's reference hosted by EasyManua.ls.
-
-Counter read deadlines now follow the segment's start time and retrieved sample
-count, so each binary transfer's duration is not added to the next wait. Readout
-catches up when behind; short replies have a 10 ms minimum spacing and empty
-replies back off for 250 ms. Normal restarts retrieve every sample, including a
-partial final batch, then send only `INIT`. The initial configuration is reused.
-An empty buffer does not trigger a nominal-time restart while the counter still
-reports active measurement.
-Recovery after stalled/failed reads stops and drains recoverable readings before
-reconfiguring. An unconfirmed recovery drain or failed restart ends the run with
-an error rather than silently clearing unread data.
-
-File writes, metadata flushes and data-event publication run on a separate writer
-thread with a bounded 32-batch queue. Normal restarts can proceed while those
-writes finish. If disk throughput cannot keep up, the queue applies backpressure;
-it does not silently discard readings. Stop still drains the counter and waits
-for queued writes to finish before final ADEV and the completion message.
-
-Recordings store `ufc_segment_starts` (zero-based sample offsets), starting with
-`[0]` when the file is created. Live and
-Library waveforms break the line at these boundaries. Live, final and exported
-ADEV only use blocks and adjacent block pairs within a segment. Potential lost
-data following a failed destructive read also starts a new segment. Waveform
-CSV exports add a zero-based `segment_index` column when boundaries are present.
-The waveform time axis and CSV `time_s` remain nominal sample time; they do not
-measure the physical restart gap. Readers validate the LMP version, sample
-layout, measurement settings, and any recorded segment boundaries. Earlier LMP1
-counter files without boundary metadata are supported without rewriting them.
-Their plots and analysis use one continuous segment, with a warning that the
-original boundaries are unknown. Missing measurement rates and invalid recorded
-boundaries are still rejected.
-
-The documented maximum
-[sample count is 1,000,000 per trigger (p. 317)](https://www.easymanua.ls/keysight/53230a/manual/249540?p=317).
-In [continuous gap-free frequency mode (p. 329)](https://www.easymanua.ls/keysight/53230a/manual/249540?p=329),
-the counter accepts only one trigger per `INIT` and ignores `TRIG:COUN`;
-increasing trigger count therefore cannot extend a gap-free run. `SAMP:COUN INF`
-is not documented. At 1 kHz this limits each documented gap-free segment to
-1,000 seconds (16 minutes 40 seconds). These optimizations reduce software delay;
-they do not make `INIT` boundaries gap-free. Actual restart gaps and model/channel
-behavior still require hardware validation.
-
-For the existing rate presets, the rate-dependent instrument command is
-`SENS:FREQ:GATE:TIME` with gate time `1 / sample_rate_hz`. The app automatically
-changes the requested read batch size, scheduling and waveform/ADEV nominal time
-scale with the selected rate:
-
-| Nominal rate | Gate time | Normal read batch | Nominal million-sample segment |
-| --- | --- | --- | --- |
-| 1 Hz | 1 s | 1 | 1,000,000 s |
-| 10 Hz | 100 ms | 10 | 100,000 s |
-| 100 Hz | 10 ms | 100 | 10,000 s |
-| 1,000 Hz | 1 ms | 1,000 | 1,000 s |
-| 5,000 Hz | 200 µs | 5,000 | 200 s |
-| 10,000 Hz | 100 µs | 10,000 | 100 s |
-| 50,000 Hz | 20 µs | 50,000 | 20 s |
-
-`SAMP:COUN` remains 1,000,000, `TRIG:SOUR IMM`, `TRIG:COUN 1`,
-`SENS:FREQ:MODE CONT`, the time-based gate source and binary float64 transfer
-format stay the same. Expected frequency depends on channel, not sample rate.
-No additional manual parameter changes are needed for these presets. Presets are
-nominal gate requests, not guarantees of delivered sample rate. The highest
-supported preset is 50 kHz; unsupported acquisition rates are rejected.
-Waveform, spectrum, and ADEV time
-scales still use the selected nominal rate, so they are not calibrated time scales
-when the instrument cannot sustain it. Other counter models need separate validation.
-
-All app VISA connections (counter, DMM, and identification) disable driver-level
-newline detection for USB INSTR and LAN TCPIP INSTR resources, which provide
-message boundaries. Command newlines and PyVISA's trailing-newline handling remain
-enabled. Raw TCP sockets, USB RAW, and serial retain their previous behavior.
-
-USB validation on 2026-10-31 used the connected 53230A, channel 3, with real disk
-recording, live ADEV and event serialization. Each preset was tested twice for
-approximately 35–41 seconds, including million-reading restarts at the higher rates:
-
-| Selected rate | Observed delivered readings/s | Result |
+| 类型 | 波形 CSV 时间列 | 含义 |
 | --- | --- | --- |
-| 5 kHz | 4,926–4,988 | Both runs clean |
-| 10 kHz | 10,015–10,083 | Both runs clean |
-| 50 kHz | 49,084–49,515 | Both runs clean, including restarts |
+| 频率计 | `nominal_time_s` | 从零开始的采样序号除以标称采样率，不能推算断线时长 |
+| 数字万用表 | `nominal_elapsed_s` | 按定时采样间隔计算，重连后重新定位 |
+| 光功率计、波长计 | `elapsed_s` | 主机单调时钟相对于开始时刻的秒数 |
 
-50 kHz is the highest tested preset recommended for this setup.
-These are short USB tests, not long-term stability or verified sample
-spacing; LAN hardware and GUI rendering were not part of the throughput measurements.
-The live input frequency changed during testing. Detailed results and raw recordings
-are in [the validation report](../artifacts/visa-rate-validation-20261031/report.html).
-Raw `.lmp` recordings from those runs are not published in this repository.
+波形 CSV 包含从零开始的 `sample_index` 和 `segment_index`，区间导出保留原始序号。导出每批最多 100,000 点，临时文件写完后再替换目标。记录库以当前目录为范围。写入中的文件不能改名、移入回收目录或导出。`photon.json` 使用原子替换，解析失败时原文件另存为带随机后缀的备份。
 
-## Digital Multimeter Notes
+频率计的分段起点记录在 `ufc_segment_starts`，其余仪器使用 `scalar_segment_starts`。每段独立构造 Allan 偏差的相邻块对，频率噪声谱的窗口也限制在单段。无效值与断点会中断曲线。1 秒 Allan 偏差在采样率允许精确整数分组且样本足够时显示，曲线使用 2 的幂次分组，CSV 另列样本对数及频率归一化参数。
 
-Digital Multimeter supports Keysight/Agilent 34410A, 34411A, 34460A,
-34461A, 34465A, and 34470A meters. Support uses explicit model capability
-profiles rather than assuming compatibility with arbitrary SCPI multimeters;
-the legacy 34401A is not supported.
+Allan 偏差图采用双对数坐标，平均时间 τ 统一用秒。零值无法在对数轴上定位，曲线在该处断开，CSV 保留零值。
 
-Available measurement functions are `VOLT:DC`, `VOLT:AC`, `CURR:DC`,
-`CURR:AC`, and `RES`. Sessions stream elapsed time and values into the same
-`.lmp` library format as the counter.
+频率计按 50 kHz 写入每小时约 1.44 GB。分段超过 4,000 个时，规则间隔可用 `runs` 存储段长及重复次数。索引即将占满头部或写入检查发现磁盘余量不足 16 MiB 时停止并报告错误。
 
-DMM acquisitions use the instrument's timed continuous sampling and drain
-completed readings from its reading memory in roughly one-second batches. Stop
-requests abort the sampler and drain all completed readings before finalizing
-the recording.
+## 频率计
 
-DMM connection settings use one `resource` string: a full USB/LAN VISA address
-or a host/IP, expanded to `TCPIP0::<host>::inst0::INSTR` by the backend.
-Recordings store the resolved address and flat measurement settings.
+- 1、2 通道的预期频率为 10 MHz，3 通道为 100 MHz。两个归一化选项同时开启时，`y = frequency_hz / (299792458 / wavelength_m) / sqrt(2)`。频率噪声采用最近 65,536 点的单边 Welch 估计，单位 Hz²/Hz，逐窗去均值，跳过无效窗口和直流分量。
+- 标称速率支持 1、10、100、1,000、5,000、10,000、50,000 Hz，门宽为速率的倒数。连续测频[每次触发最多一百万点](https://www.easymanua.ls/keysight/53230a/manual/249540?p=317)，[每次启动只接受一次触发](https://www.easymanua.ls/keysight/53230a/manual/249540?p=329)，分段重启可能产生空隙。时间轴、频谱与 Allan 偏差仍按标称速率计算。
+- 停止时先用 `DATA:POIN?` 取得已完成点数，再发送 `ABOR`、`*OPC?`，最后用 `R?` 排空缓存。只保存停止快照内的读数，排除中止时可能追加的异常尾点。排空预算 30 秒，结果记录在 `stop_drain`。
+- [早期 USB 测试](../artifacts/visa-rate-validation-20261031/report.html)使用 53230A 的第 3 通道。5、10、50 kHz 三档分别实测约 4,926–4,988、10,015–10,083、49,084–49,515 点/秒。结果仅覆盖当时的短时测试，当前版本仍需实机验收。
+- 对稳定正频率参考源，可运行 `python -m scripts.check_recording <文件.lmp>` 只读检查最终样本和排空标志。
 
-Current modes show an in-app lead-placement warning before acquisition.
-Manual ranges are checked against the connected model. The 10 A range is
-available only on the 34461A, 34465A, and 34470A and selects their dedicated
-10 A terminal.
-Digital Multimeter and Optical Power Meter connection timeouts are fixed internally at the 5000 ms default.
+## 连接与单位
 
-## Optical Power Meter Notes
-
-OpenUFC does not bundle or launch the Thorlabs installer. Install Thorlabs
-Optical Power Monitor/TLPMX separately from the
-[official OPM download page](https://www.thorlabs.com/software-pages/OPM), then
-use the installed Driver Switcher to bind the meter to TLPMX before reconnecting
-it. See the [OPM 7.0 manual](https://www.thorlabs.com/images/tabimages/TL_OPM_V7.0.pdf)
-for vendor installation and driver-selection guidance.
-
-After installation, OpenUFC checks `TLPMX_DLL_PATH`, the standard IVI and
-Thorlabs Optical Power Monitor directories, and then the normal Windows DLL
-search path. Copying `TLPMX_64.dll` alone is not sufficient because the Windows
-USB driver and machine-level driver binding are installed separately.
-
-Optical Power Meter sessions currently use channel 1. Channel is fixed
-internally and is intentionally not shown as an editable control. Sessions store
-elapsed time plus `power_w` values in watts. W, mW, and dBm are display choices
-only; statistics and absolute ADEV remain based on watts. Non-positive samples
-cannot be represented in dBm and display as unavailable.
-
-## Wavelength Meter Notes
-
-Wavelength Meter supports [Bristol 671](https://www.bristol-inst.com/bristol-instruments-products/wavelength-meters-scientific/671-series-cw-lasers/)
-and [Bristol 771](https://www.bristol-inst.com/bristol-instruments-products/spectrum-analyzers/771-series-laser-spectrum-analyzer/)
-instruments through Telnet-SCPI. USB mode uses the meter's RNDIS virtual
-Ethernet endpoint fixed at `10.199.199.1:23`. Ethernet mode accepts a hostname
-or IP address, `host:port`, or `telnet://host:port` and remembers that endpoint
-when switching modes. Opening the instrument page does not contact the meter;
-use the connection-check icon beside the endpoint to run a bounded probe.
-OpenUFC selects the 771 scalar wavelength query after identifying a 771 model,
-while retaining the 671 command path. It talks directly to the instrument
-protocol using the [telnetlib3 blocking API](https://telnetlib3.readthedocs.io/en/master/api/sync.html),
-so Bristol NuView and a native Bristol runtime are not required.
-
-The available polling presets are 0.5, 1, 2.5, 4, and 10 Hz, although actual
-throughput remains limited by the meter response time. Sessions store elapsed
-time and raw `wavelength_nm` float64 values. Display, statistics, and absolute
-ADEV all use nanometres; CSV exports label wavelength and ADEV columns
-`wavelength_nm` and `adev_nm`. Wavelength Meter has no channel setting.
+- **VISA**　频率计和万用表支持 USB、TCPIP INSTR。USB 需要相应 VISA 运行时。两种连接均保留命令换行，禁用驱动层的换行截断，避免二进制数据被提前截断。
+- **万用表**　支持交直流电压、电流及电阻。按仪器定时器采样，约每秒读出一批。电流测量前请核对接线。仅 34461A、34465A、34470A 可选 10 A 量程并使用专用端子。
+- **光功率计**　安装 [Thorlabs OPM / TLPMX](https://www.thorlabs.com/software-pages/OPM)，用 Driver Switcher 绑定 TLPMX 后重新连接。可用 `TLPMX_DLL_PATH` 指定 DLL。固定通道 1，记录、统计和绝对 Allan 偏差均用 W，显示可切换 mW 或 dBm，非正数无法显示为 dBm。
+- **波长计**　Bristol USB 虚拟网卡地址为 `10.199.199.1:23`，以太网可用主机名、IP 或 `telnet://host:port`。直接使用 Telnet SCPI，按型号选择 671 或 771 查询。671A、671B 在支持快速测量的波段分别以 4、10 Hz 为目标，红外、中红外及未确定范围采用 2.5 Hz。记录与计算使用 nm。

@@ -1,27 +1,23 @@
-"""USB instrument inventory; identity queries never configure or start a measurement."""
-
-from __future__ import annotations
-
+"""Discover endpoints without configuring instruments."""
 import ipaddress
 import json
 import subprocess
 import sys
-from typing import Any, Callable
+from contextlib import closing
+from typing import Any
 
 import pyvisa
 from pyvisa.rname import ResourceName
 
-from laser_platform.visa_transport import configure_visa_termination
-
-from laser_platform.dmm.models import dmm_model_profile
-from laser_platform.opm.backend import opm_resource_payload
-from laser_platform.wlm.backend import _bounded_resource_probe
-from laser_platform.wlm.bristol import BristolWavelengthMeterClient
-from laser_platform.wlm.models import WLM_USB_RESOURCE, WavelengthMeterConfig
-
+from .identity import identity_fields
+from .visa_transport import configure_visa_termination
+from .opm.tlpmx import TlpmxPowerMeterClient
+from .opm.models import PowerMeterConfig
+from .wlm.bristol import BristolWavelengthMeterClient
+from .wlm.models import WLM_USB_RESOURCE, canonicalize_wlm_resource
+from .acquisition import wavelength_config
 
 IDENTITY_TIMEOUT_MS = 1500
-IDENTITY_FIELDS = ("manufacturer", "model", "serial", "firmware", "identity", "type")
 
 
 def resource_key(resource: str) -> str:
@@ -35,27 +31,9 @@ def resource_key(resource: str) -> str:
             return f"USB::{numbers[0]}::{numbers[1]}::{parsed.serial_number.casefold()}::{int(parsed.usb_interface_number)}"
         except (ValueError, AttributeError):
             return value.casefold()
-    return value
-
-
-def identity_fields(raw: str) -> dict[str, str]:
-    parts = [part.strip() for part in raw.strip().split(",", 3)]
-    parts += [""] * (4 - len(parts))
-    manufacturer, model, serial, firmware = parts
-    if model.casefold() in {"unknown", "n/a", "?", "--"}:
-        model = ""
-    kind = ""
-    vendor = manufacturer.upper()
-    if any(name in vendor for name in ("KEYSIGHT", "AGILENT", "HEWLETT")) or vendor == "HP":
-        if dmm_model_profile(model):
-            kind = "dmm"
-        elif model.upper() in {"53220A", "53230A"}:
-            kind = "ufc"
-    elif "THORLABS" in vendor and model.upper().startswith("PM"):
-        kind = "opm"
-    elif "BRISTOL" in vendor and model.startswith(("671", "771")):
-        kind = "wlm"
-    return dict(zip(IDENTITY_FIELDS, (manufacturer, model, serial, firmware, raw.strip(), kind)))
+    if value.upper().startswith("TCPIP"):
+        return value.casefold()
+    return canonicalize_wlm_resource(value)
 
 
 def bristol_usb_present() -> bool:
@@ -105,62 +83,63 @@ def _visa_identity(manager: Any, resource: str) -> dict[str, str]:
         connection.close()
 
 
-def _bristol_identity() -> dict[str, str]:
-    identity = _bounded_resource_probe(BristolWavelengthMeterClient(), WavelengthMeterConfig())
-    # The acquisition driver permits an endpoint-only fallback; it is not a discovered identity.
-    return identity_fields(identity.raw) if "," in identity.raw else identity_fields("")
+def address(value, protocol):
+    value = value.strip()
+    if not value or len(value) > 500:
+        raise ValueError("Enter a communication address")
+    if value.upper().startswith(("USB", "TCPIP")):
+        if "::" not in value:
+            raise ValueError("Enter a full VISA address")
+        return value
+    if protocol == "visa":
+        if ":" in value:
+            raise ValueError("Enter a hostname or full VISA address")
+        return f"TCPIP0::{value}::inst0::INSTR"
+    return canonicalize_wlm_resource(value)
 
 
-def scan_usb_devices(identify: Callable[[dict[str, Any], Callable | None], None]) -> dict[str, Any]:
-    devices: dict[str, dict[str, Any]] = {}
-    warnings: list[str] = []
-    visa_resources: dict[str, str] = {}
-    manager = None
-
-    def add(resource: str, transport: str = "USB") -> dict[str, Any]:
-        key = resource_key(resource)
-        if key not in devices:
-            devices[key] = {
-                "id": key, "resource": resource, "transport": transport,
-                **dict.fromkeys(IDENTITY_FIELDS, ""),
-                "status": "detected", "identification": "",
-            }
-        return devices[key]
-
+def inventory():
+    entries = {}
+    warnings = []
     try:
-        # PyVISA shares this manager across clients and closes it at process exit.
-        manager = pyvisa.ResourceManager()
-        for resource in manager.list_resources("USB?*"):
-            if not resource.upper().startswith("USB"):
-                continue
-            device = add(resource)
-            if resource.upper().endswith("::INSTR"):
-                visa_resources[device["id"]] = resource
+        for resource in pyvisa.ResourceManager().list_resources("?*"):
+            if resource.upper().startswith(("USB", "TCPIP")) and resource.upper().endswith(("::INSTR", "::SOCKET")):
+                entries[resource_key(resource)] = (resource, "visa")
     except Exception as exc:
         warnings.append(f"VISA discovery: {exc}")
-
-    power_meters = opm_resource_payload()
-    for item in power_meters["resource_details"]:
-        if not item["resource"].upper().startswith("USB"):
-            continue
-        device = add(item["resource"])
-        device.update(identity_fields(",".join(item.get(field, "") for field in ("manufacturer", "model", "serial"))))
-        if not item["available"]:
-            device["status"] = "in_use"
-
+    try:
+        with closing(TlpmxPowerMeterClient()) as meter:
+            for item in meter.discover_resources():
+                entries[resource_key(item.resource)] = (item.resource, "power" if item.available else "busy")
+    except Exception as exc:
+        warnings.append(f"Optical power meter: {exc}")
     try:
         if bristol_usb_present():
-            add(WLM_USB_RESOURCE, "USB virtual Ethernet")
+            entries[resource_key(WLM_USB_RESOURCE)] = (WLM_USB_RESOURCE, "bristol")
     except Exception:
-        warnings.append("Bristol USB discovery could not read the local network interfaces.")
+        warnings.append("Could not check Bristol USB adapters.")
+    return entries, warnings
 
-    for key, device in devices.items():
-        query = None
-        if device["transport"] == "USB virtual Ethernet":
-            query = _bristol_identity
-        elif not device["model"] and key in visa_resources:
-            query = lambda address=visa_resources[key]: _visa_identity(manager, address)
-        identify(device, query)
 
-    return {"devices": sorted(devices.values(), key=lambda item: (not bool(item["model"]), item["model"], item["id"])),
-            "warnings": warnings}
+def probe(resource, protocol):
+    if protocol == "busy":
+        raise RuntimeError("Already in use")
+    if protocol == "bristol":
+        with closing(BristolWavelengthMeterClient()) as client:
+            info = identity_fields(client.connect(wavelength_config(resource)).raw)
+    elif protocol == "power":
+        with closing(TlpmxPowerMeterClient()) as client:
+            info = identity_fields(client.connect(PowerMeterConfig(resource=resource)).raw)
+            info["sensor"] = dict(name=client.sensor.name, serial=client.sensor.serial,
+                                  wavelength=client.sensor.wavelength_settable)
+            try:
+                info["sensor"]["ranges"] = client.power_range_limits()
+            except Exception as exc:
+                info["sensor"]["warning"] = str(exc)
+    else:
+        info = _visa_identity(pyvisa.ResourceManager(), resource)
+        if info.get("type") == "opm":
+            return probe(resource, "power")
+    if not info.get("type"):
+        raise ValueError(info.get("identification") or f"Unsupported or unverified model — {info.get('identity', '')}")
+    return info

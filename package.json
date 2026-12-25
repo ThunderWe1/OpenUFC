@@ -12,55 +12,39 @@
   "main": "electron/main.js",
   "scripts": {
     "dev": "set ELECTRON_RUN_AS_NODE=&& electron .",
+    "demo": "set ELECTRON_RUN_AS_NODE=&& electron . --demo",
     "smoke": "set ELECTRON_RUN_AS_NODE=&& electron . --smoke",
-    "build:backend": "node scripts/build-backend.cjs",
-    "build:icon": "set ELECTRON_RUN_AS_NODE=&& electron scripts/build-icon.cjs",
-    "build:win": "npm run build:icon && npm run build:backend && electron-builder --config build/electron-builder-generated.json --win portable --x64"
-  },
-  "dependencies": {
-    "chart.js": "^4.4.7",
-    "lucide-static": "^1.17.0"
+    "build:win": "node scripts/build-win.cjs"
   },
   "build": {
-    "appId": "cn.edu.pku.openufc",
     "asar": true,
     "npmRebuild": false,
-    "directories": {
-      "output": "dist"
-    },
     "files": [
       "electron/**",
       "ui/**",
-      "assets/**",
-      "package.json"
-    ],
-    "extraResources": [
+      "assets/icon.ico",
+      "package.json",
       {
-        "from": "build/backend/openufc-backend",
-        "to": "backend"
+        "from": "node_modules/lucide-static",
+        "to": "node_modules/lucide-static",
+        "filter": [
+          "LICENSE",
+          "icons/{activity,arrow-left,arrow-up-right,chevron-down,chevron-right,download,folder-open,gauge,info,layout-grid,library,maximize,minimize,minus,pencil,play,plug,plus,refresh-cw,rotate-ccw,server,settings-2,sliders-horizontal,square,sun,trash-2,unplug,waves,x}.svg"
+        ]
       }
     ],
     "win": {
-      "icon": "assets/icon.ico",
-      "target": [
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "artifactName": "OpenUFC-${version}-win-x64.exe"
+      "icon": "assets/icon.ico"
     },
     "portable": {
       "requestExecutionLevel": "user",
-      "splashImage": "assets/startup.bmp",
-      "unpackDirName": false
+      "unpackDirName": true
     }
   },
   "devDependencies": {
     "electron": "^33.3.1",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "lucide-static": "^1.17.0"
   },
   "allowScripts": {
     "electron@33.4.11": true,

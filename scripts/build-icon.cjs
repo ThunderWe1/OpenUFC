@@ -41,7 +41,6 @@ app.whenReady().then(async () => {
   const icon = Buffer.concat([directory, ...pngs]);
   assert.equal(icon.length, offset);
   fs.writeFileSync(path.join(assets, 'icon.ico'), icon);
-  fs.writeFileSync(path.join(assets, 'icon.png'), pngs.at(-1));
   window.setContentSize(480, 240);
   await window.loadFile(path.join(__dirname, '../ui/startup.html'));
   await window.webContents.executeJavaScript('document.fonts.ready');
@@ -66,8 +65,7 @@ app.whenReady().then(async () => {
   }
   assert.equal(pixels.length, 480 * 240 * 4);
   assert.equal(bitmap.length, bitmap.readUInt32LE(2));
-  fs.writeFileSync(path.join(assets, 'startup.bmp'), bitmap);
-  fs.writeFileSync(path.join(assets, 'startup.png'), capture.toPNG());
+  fs.writeFileSync(path.join(process.argv[2], 'startup.bmp'), bitmap);
   console.log('Built icons at ' + sizes.join(', ') + ' px and the portable startup card.');
   app.quit();
 }).catch((error) => {

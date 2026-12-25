@@ -18,16 +18,9 @@ class FrequencyRecorder:
         self.pending: queue.Queue = queue.Queue(maxsize=queue_size)
         self.finished = threading.Event()
         self.error: Exception | None = None
-        self._lock = threading.Lock()
-        self._sample_count = 0
-        self._segment_starts: tuple[int, ...] = (0,)
         self._closing = False
         self.thread = threading.Thread(target=self._run, name="frequency-writer", daemon=True)
         self.thread.start()
-
-    def snapshot(self) -> tuple[int, tuple[int, ...]]:
-        with self._lock:
-            return self._sample_count, self._segment_starts
 
     def check(self) -> None:
         if self.error is not None:
@@ -45,10 +38,10 @@ class FrequencyRecorder:
                 # Apply backpressure rather than dropping acquired readings.
                 continue
 
-    def submit(self, values: np.ndarray, elapsed_s: float, segment_start: bool = False) -> None:
+    def submit(self, values: np.ndarray, received_at: str, segment_start: bool = False) -> None:
         if self._closing:
             raise RuntimeError("Frequency recording is closing")
-        self._put((np.array(values, dtype=np.float64, copy=True), elapsed_s, segment_start))
+        self._put((np.array(values, dtype=np.float64, copy=True), received_at, segment_start))
 
     def finish(self, metadata: dict | None = None) -> None:
         try:
@@ -66,14 +59,11 @@ class FrequencyRecorder:
                 if isinstance(item, dict):
                     self.storage.metadata.update(item)
                     break
-                values, elapsed_s, segment_start = item
+                values, received_at, segment_start = item
                 if segment_start and values.size:
                     self.storage.mark_ufc_segment_start()
                 self.storage.append_ufc_frequency(values)
-                with self._lock:
-                    self._sample_count = self.storage.sample_count
-                    self._segment_starts = tuple(self.storage.metadata["ufc_segment_starts"])
-                self.on_data(values, self._sample_count, elapsed_s, segment_start)
+                self.on_data(values, self.storage.sample_count, received_at, segment_start)
         except Exception as exc:
             self.error = exc
             self.storage.metadata["recording_error"] = str(exc)

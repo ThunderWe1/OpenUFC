@@ -4,11 +4,10 @@ import math
 import time
 from typing import Any, Callable
 
-from laser_platform.wlm.client import WavelengthMeterError
+from laser_platform.identity import InstrumentIdentity
 from laser_platform.wlm.models import (
     WLM_OPERATION_TIMEOUT_S,
     WavelengthMeterConfig,
-    WavelengthMeterIdentity,
     split_wlm_resource,
 )
 
@@ -24,6 +23,10 @@ _MAX_RESPONSE_LINES = 32
 TelnetConnectionFactory = Callable[[str, int, float], Any]
 
 
+class WavelengthMeterError(RuntimeError):
+    """Bristol connection or reading error."""
+
+
 class BristolWavelengthMeterClient:
     """Blocking Telnet adapter for the Bristol wavelength-meter SCPI subset."""
 
@@ -33,18 +36,9 @@ class BristolWavelengthMeterClient:
     ) -> None:
         self._connection_factory = connection_factory or _default_connection_factory
         self._connection: Any | None = None
-        self._identity: WavelengthMeterIdentity | None = None
-        self._resource_name: str | None = None
+        self._identity: InstrumentIdentity | None = None
 
-    @property
-    def identity(self) -> WavelengthMeterIdentity | None:
-        return self._identity
-
-    @property
-    def resource_name(self) -> str | None:
-        return self._resource_name
-
-    def connect(self, config: WavelengthMeterConfig) -> WavelengthMeterIdentity:
+    def connect(self, config: WavelengthMeterConfig) -> InstrumentIdentity:
         config.validate()
         self.close()
 
@@ -55,18 +49,8 @@ class BristolWavelengthMeterClient:
             self._connection = connection
             connection.connect()
             _drain_banner(connection)
-            try:
-                identity_text = _query_line(
-                    connection,
-                    IDENTITY_QUERY,
-                    timeout_s=WLM_OPERATION_TIMEOUT_S,
-                )
-            except TimeoutError:
-                identity_text = ""
-
-            identity = _parse_identity(identity_text, config.canonical_resource)
+            identity = _parse_identity(_query_line(connection, IDENTITY_QUERY, timeout_s=WLM_OPERATION_TIMEOUT_S))
             self._identity = identity
-            self._resource_name = config.resource
             return identity
         except Exception as exc:
             self._clear_connection()
@@ -127,7 +111,6 @@ class BristolWavelengthMeterClient:
     def _clear_connection(self) -> None:
         self._connection = None
         self._identity = None
-        self._resource_name = None
 
 
 def _default_connection_factory(host: str, port: int, timeout_s: float) -> Any:
@@ -206,43 +189,21 @@ def _coerce_chunk(value: Any) -> str:
     return str(value or "")
 
 
-def _parse_identity(response: str, canonical_endpoint: str) -> WavelengthMeterIdentity:
-    raw = str(response or "").strip()
-    if not raw:
-        fallback_raw = f"Bristol Wavelength Meter @ {canonical_endpoint}"
-        return WavelengthMeterIdentity(
-            manufacturer="Bristol Instruments",
-            model="Wavelength Meter",
-            serial="",
-            firmware="",
-            raw=fallback_raw,
-        )
-
+def _parse_identity(response: str) -> InstrumentIdentity:
+    raw = response.strip()
     fields = [part.strip() for part in raw.split(",")]
+    if len(fields) < 2 or "bristol" not in fields[0].casefold() or not fields[1].startswith(("671", "771")):
+        raise WavelengthMeterError("Cannot verify the Bristol 671/771 model.")
     fields.extend([""] * max(0, 4 - len(fields)))
-    return WavelengthMeterIdentity(
-        manufacturer=fields[0],
-        model=fields[1],
-        serial=fields[2],
-        firmware=fields[3],
-        raw=raw,
-    )
+    return InstrumentIdentity(*fields[:4], raw=raw)
 
 
 def _wavelength_query_for_identity(
-    identity: WavelengthMeterIdentity | None,
+    identity: InstrumentIdentity | None,
 ) -> str:
     model = identity.model.strip().casefold() if identity is not None else ""
     if model.startswith("771"):
         return WAVELENGTH_QUERY_771
-    return WAVELENGTH_QUERY
-
-
-__all__ = [
-    "BristolWavelengthMeterClient",
-    "COMMAND_TERMINATOR",
-    "IDENTITY_QUERY",
-    "TelnetConnectionFactory",
-    "WAVELENGTH_QUERY",
-    "WAVELENGTH_QUERY_771",
-]
+    if model.startswith("671"):
+        return WAVELENGTH_QUERY
+    raise WavelengthMeterError("Model verification required")

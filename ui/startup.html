@@ -1,39 +1,13 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <title>Starting OpenUFC</title>
-    <style>
-      @font-face { font-family: Utendo; src: url('../assets/fonts/Utendo-Regular.ttf'); }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0; height: 100vh; display: grid; place-content: center;
-        background: #232a33; color: #e4eaf2; font: 15px Utendo, 'Segoe UI', sans-serif;
-        border: 1px solid #424e5e; -webkit-app-region: drag;
-      }
-      main { width: 360px; }
-      header { display: flex; gap: 20px; align-items: center; }
-      img { width: 72px; height: 72px; }
-      h1 { font-size: 32px; font-weight: 600; margin: 0 0 6px; }
-      p { margin: 0; color: #a9b5c5; }
-      .waiting { display: flex; align-items: center; gap: 12px; margin-top: 30px; }
-      .spinner {
-        width: 19px; height: 19px; border: 2px solid #424e5e; border-top-color: #8aafff;
-        border-radius: 50%; animation: spin 1s linear infinite;
-      }
-      @keyframes spin { to { transform: rotate(360deg); } }
-      @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
-    </style>
-  </head>
-  <body>
-    <main>
-      <header>
-        <img src="../assets/icon.svg" alt="" />
-        <div><h1>OpenUFC</h1><p>Laser measurement platform</p></div>
-      </header>
-      <div class="waiting" role="status" aria-live="polite">
-        <span class="spinner" aria-hidden="true"></span><p id="startupStatus">Starting OpenUFC. Please wait…</p>
-      </div>
-    </main>
-  </body>
-</html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'">
+<title>OpenUFC</title>
+<style>
+body{margin:0;background:radial-gradient(ellipse at 25% -20%,#203639,transparent 78%),#0e131a;color:#f5f9ff;--ink:#f5f9ff;display:grid;place-content:center;height:100vh;font:14px 'Segoe UI',sans-serif}
+strong{display:flex;gap:12px;align-items:center;letter-spacing:-1.7px;font-size:37px;font-weight:600}
+svg{color:#52e3c0;width:56px}p{color:#9fb2c2;text-align:center}
+.spinner{height:2px;width:190px;background:linear-gradient(90deg,transparent,#52e3c0,transparent);animation:pulse 1.25s ease-in-out infinite alternate}
+@keyframes pulse{from{transform:scaleX(.35);opacity:.35}}
+@media(prefers-reduced-motion:reduce){.spinner{animation:none}}
+</style></head>
+<body><strong><svg viewBox="0 0 32 32" class="mark" aria-hidden="true" fill="none" stroke-width="2.45" stroke-linecap="round"><path stroke="currentColor" d="M2 16h3c3.4 0 3.6-6.4 6.3-6.4 3.8 0 5.3 12.8 9.4 12.8 2.7 0 3-6.4 6.3-6.4h3"/><path stroke="var(--ink)" d="M6 9a12 12 0 0 1 20 0M6 23a12 12 0 0 0 20 0"/></svg>OpenUFC</strong><p>Preparing instruments…</p><div class="spinner"></div></body></html>

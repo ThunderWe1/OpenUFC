@@ -7,13 +7,9 @@ import struct
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from laser_platform.opm.client import (
-    PowerMeterDriverUnavailable,
-    PowerMeterError,
-)
+from laser_platform.identity import InstrumentIdentity
 from laser_platform.opm.models import (
     PowerMeterConfig,
-    PowerMeterIdentity,
     PowerMeterResource,
     PowerMeterSensor,
 )
@@ -30,6 +26,10 @@ TLPM_ERROR_BUFFER_SIZE = 512
 LOGGER = logging.getLogger(__name__)
 
 
+class PowerMeterError(RuntimeError):
+    """TLPMX driver or instrument error."""
+
+
 class TlpmxPowerMeterClient:
     """Small ctypes adapter for the TLPMX calls used by OpenUFC."""
 
@@ -44,17 +44,7 @@ class TlpmxPowerMeterClient:
         self._dll_loader = dll_loader or ctypes.CDLL
         self._candidate_paths = tuple(str(path) for path in candidate_paths) if candidate_paths is not None else None
         self._session: ctypes.c_long | None = None
-        self._identity: PowerMeterIdentity | None = None
-        self._resource_name: str | None = None
         self._sensor: PowerMeterSensor | None = None
-
-    @property
-    def identity(self) -> PowerMeterIdentity | None:
-        return self._identity
-
-    @property
-    def resource_name(self) -> str | None:
-        return self._resource_name
 
     @property
     def sensor(self) -> PowerMeterSensor | None:
@@ -104,7 +94,7 @@ class TlpmxPowerMeterClient:
         finally:
             self._close_session(session, check=False)
 
-    def connect(self, config: PowerMeterConfig) -> PowerMeterIdentity:
+    def connect(self, config: PowerMeterConfig) -> InstrumentIdentity:
         config.validate()
         self._ensure_dll()
         self.close()
@@ -121,8 +111,7 @@ class TlpmxPowerMeterClient:
                 session=session,
             )
             self._session = session
-            self._resource_name = config.resource
-            self._identity = self._read_identity()
+            identity = self._read_identity()
             self._sensor = self._read_sensor(config.channel)
             if not self._sensor.is_power_capable:
                 sensor_name = self._sensor.name or "connected sensor"
@@ -133,8 +122,7 @@ class TlpmxPowerMeterClient:
                     session,
                     ctypes.c_uint32(config.operation_timeout_ms),
                 )
-            self._set_watt_unit(config.channel)
-            return self._identity
+            return identity
         except Exception:
             self._close_session(session, check=False)
             self._clear_connection()
@@ -224,7 +212,7 @@ class TlpmxPowerMeterClient:
         if session is not None:
             self._close_session(session, check=True)
 
-    def _read_identity(self) -> PowerMeterIdentity:
+    def _read_identity(self) -> InstrumentIdentity:
         session = self._require_session()
         manufacturer = ctypes.create_string_buffer(TLPM_BUFFER_SIZE)
         model = ctypes.create_string_buffer(TLPM_BUFFER_SIZE)
@@ -244,7 +232,7 @@ class TlpmxPowerMeterClient:
             _buffer_text(serial),
             _buffer_text(firmware),
         )
-        return PowerMeterIdentity(*values, raw=",".join(values))
+        return InstrumentIdentity(*values, raw=",".join(values))
 
     def _read_sensor(self, channel: int) -> PowerMeterSensor:
         session = self._require_session()
@@ -296,10 +284,7 @@ class TlpmxPowerMeterClient:
         detail = "; ".join(errors) if errors else "no TLPMX DLL candidates were available"
         diagnostics = f"Attempted: {detail}"
         LOGGER.warning("TLPMX driver load failed. %s", diagnostics)
-        raise PowerMeterDriverUnavailable(
-            "TLPMX driver unavailable. Install Thorlabs Optical Power Monitor.",
-            details=diagnostics,
-        )
+        raise PowerMeterError("TLPMX driver unavailable. Install Thorlabs Optical Power Monitor. " + diagnostics)
 
     def _checked_call(
         self,
@@ -354,8 +339,6 @@ class TlpmxPowerMeterClient:
 
     def _clear_connection(self) -> None:
         self._session = None
-        self._identity = None
-        self._resource_name = None
         self._sensor = None
 
 
@@ -394,9 +377,3 @@ def _status_value(status: Any) -> int:
         return 0
     raw = getattr(status, "value", status)
     return int(ctypes.c_int32(int(raw)).value)
-
-
-__all__ = [
-    "TLPM_DEFAULT_CHANNEL",
-    "TlpmxPowerMeterClient",
-]

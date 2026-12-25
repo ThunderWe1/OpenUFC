@@ -26,15 +26,11 @@ class MeasurementFunction(str, Enum):
 
     @property
     def supports_nplc(self) -> bool:
-        return bool(_MEASUREMENT_INFO[self]["supports_nplc"])
+        return bool(self.nplc_options)
 
     @property
     def is_current(self) -> bool:
         return self in {MeasurementFunction.CURR_DC, MeasurementFunction.CURR_AC}
-
-    @property
-    def range_options(self) -> tuple[tuple[str, float], ...]:
-        return tuple(_MEASUREMENT_INFO[self]["range_options"])
 
     @property
     def nplc_options(self) -> tuple[float, ...]:
@@ -88,41 +84,24 @@ _MEASUREMENT_INFO: dict[MeasurementFunction, dict[str, Any]] = {
     MeasurementFunction.VOLT_DC: {
         "label": "DC Voltage",
         "unit": "V",
-        "supports_nplc": True,
-        "default_interval_ms": 400,
-        "range_options": _DC_VOLTAGE_RANGES,
         "nplc_options": _COMMON_NPLC_OPTIONS,
     },
     MeasurementFunction.VOLT_AC: {
         "label": "AC Voltage",
         "unit": "V RMS",
-        "supports_nplc": False,
-        "default_interval_ms": 600,
-        "range_options": _AC_VOLTAGE_RANGES,
     },
     MeasurementFunction.CURR_DC: {
         "label": "DC Current",
         "unit": "A",
-        "supports_nplc": True,
-        "default_interval_ms": 400,
-        # The generic list is the union exposed before a connected model is
-        # known. DmmModelProfile supplies the authoritative per-model list.
-        "range_options": _DC_CURRENT_RANGES_LOW + _CURRENT_RANGES_3A + _CURRENT_RANGE_10A,
         "nplc_options": _COMMON_NPLC_OPTIONS,
     },
     MeasurementFunction.CURR_AC: {
         "label": "AC Current",
         "unit": "A RMS",
-        "supports_nplc": False,
-        "default_interval_ms": 600,
-        "range_options": _CURRENT_RANGES_3A + _CURRENT_RANGE_10A,
     },
     MeasurementFunction.RES: {
         "label": "Resistance",
         "unit": "Ohm",
-        "supports_nplc": True,
-        "default_interval_ms": 450,
-        "range_options": _RESISTANCE_RANGES + _RESISTANCE_RANGE_1G,
         "nplc_options": _COMMON_NPLC_OPTIONS,
     },
 }
@@ -245,13 +224,6 @@ def dmm_model_profile(model: str) -> DmmModelProfile | None:
     return DMM_MODEL_PROFILES.get(normalize_dmm_model(model))
 
 
-def resolve_dmm_resource(resource: str) -> str:
-    target = resource.strip()
-    if not target:
-        raise ValueError("Choose or enter a DMM VISA resource or host/IP.")
-    return target if "::" in target else f"TCPIP0::{target}::inst0::INSTR"
-
-
 @dataclass(slots=True)
 class MeasurementConfig:
     function: MeasurementFunction = MeasurementFunction.VOLT_DC
@@ -271,18 +243,10 @@ class MeasurementConfig:
         if self.function.supports_nplc:
             plc_window_ms = self.nplc * 20.0
             return max(100, int(round(plc_window_ms * 4.0 + 160.0)))
-        return int(_MEASUREMENT_INFO[self.function]["default_interval_ms"])
+        return 600  # AC functions use a fixed interval.
 
     def as_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["measurement_function"] = payload.pop("function").value
         payload["interval_ms"] = self.interval_ms
         return payload
-
-
-@dataclass(slots=True)
-class SampleRecord:
-    elapsed_s: float
-    value: float
-    unit: str
-    function: MeasurementFunction

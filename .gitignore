@@ -8,7 +8,6 @@ __pycache__/
 # Local virtual environments and build toolchains
 .venv/
 venv/
-.build-venv*/
 
 # Node
 node_modules/
@@ -17,16 +16,17 @@ npm-debug.log*
 # Build outputs and local recordings
 build/
 dist/
-dist-*/
+dist-demo/
 runs/
 
 # Local settings and measurement files
+photon.json
+Photon recordings/
 config.json
 *.lmp
 
-# Raw validation data and pre-change source snapshots (keep the small reports)
+# Local validation data
 artifacts/**/recordings/
-artifacts/**/source-before/
 artifacts/**/*.npy
 
 # Editor and OS files

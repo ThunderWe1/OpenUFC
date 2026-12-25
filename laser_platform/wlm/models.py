@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from dataclasses import asdict, dataclass
-from typing import Any, ClassVar
+from dataclasses import dataclass
+from typing import ClassVar
 from urllib.parse import urlsplit
+
+from laser_platform.identity import InstrumentIdentity
 
 WLM_USB_RESOURCE = "10.199.199.1:23"
 DEFAULT_WLM_PORT = 23
@@ -18,58 +20,12 @@ WLM_671A_FAST_SAMPLE_RATE_HZ = 4.0
 WLM_671B_FAST_SAMPLE_RATE_HZ = 10.0
 
 
-@dataclass(slots=True, frozen=True)
-class WavelengthMeterIdentity:
-    manufacturer: str
-    model: str
-    serial: str
-    firmware: str
-    raw: str
-
-
-@dataclass(slots=True, frozen=True)
-class WavelengthMeterResource:
-    resource: str
-    model: str = ""
-    serial: str = ""
-    manufacturer: str = ""
-    firmware: str = ""
-    available: bool = True
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
 @dataclass(slots=True)
 class WavelengthMeterConfig:
     connection_mode: str = DEFAULT_WLM_CONNECTION_MODE
     resource: str = WLM_USB_RESOURCE
-    ethernet_resource: str = ""
 
     operation_timeout_s: ClassVar[float] = WLM_OPERATION_TIMEOUT_S
-
-    @classmethod
-    def from_payload(cls, payload: dict[str, Any]) -> WavelengthMeterConfig:
-        connection_mode = str(
-            payload.get("connection_mode", DEFAULT_WLM_CONNECTION_MODE)
-            or DEFAULT_WLM_CONNECTION_MODE
-        ).strip().casefold()
-        ethernet_resource = str(
-            payload.get("ethernet_resource", "") or ""
-        ).strip()
-
-        if connection_mode == "usb":
-            resource = WLM_USB_RESOURCE
-        else:
-            resource = ethernet_resource
-
-        config = cls(
-            connection_mode=connection_mode,
-            resource=resource,
-            ethernet_resource=ethernet_resource,
-        )
-        config.validate()
-        return config
 
     @property
     def canonical_resource(self) -> str:
@@ -88,22 +44,9 @@ class WavelengthMeterConfig:
             )
         canonicalize_wlm_resource(self.resource)
 
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "connection_mode": self.connection_mode,
-            "resource": self.resource,
-            "ethernet_resource": self.ethernet_resource,
-        }
-
-
-@dataclass(slots=True, frozen=True)
-class WavelengthSample:
-    elapsed_s: float
-    wavelength_nm: float
-
 
 def safe_wlm_sample_rate_hz(
-    identity: WavelengthMeterIdentity,
+    identity: InstrumentIdentity,
     wavelength_nm: float | None = None,
 ) -> float:
     """Return the fastest unambiguous published measurement rate."""
@@ -224,22 +167,3 @@ def _canonical_host(host: str) -> str:
         if not normalized:
             raise ValueError("Wavelength meter resource must include a valid host.")
         return normalized
-
-
-__all__ = [
-    "DEFAULT_WLM_CONNECTION_MODE",
-    "DEFAULT_WLM_PORT",
-    "WLM_671A_FAST_SAMPLE_RATE_HZ",
-    "WLM_671B_FAST_SAMPLE_RATE_HZ",
-    "WLM_CONNECTION_MODES",
-    "WLM_OPERATION_TIMEOUT_S",
-    "WLM_SAFE_FALLBACK_SAMPLE_RATE_HZ",
-    "WLM_USB_RESOURCE",
-    "WavelengthMeterConfig",
-    "WavelengthMeterIdentity",
-    "WavelengthMeterResource",
-    "WavelengthSample",
-    "canonicalize_wlm_resource",
-    "safe_wlm_sample_rate_hz",
-    "split_wlm_resource",
-]
